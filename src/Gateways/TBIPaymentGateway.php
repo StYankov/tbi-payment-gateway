@@ -96,12 +96,17 @@ class TBIPaymentGateway extends WC_Payment_Gateway {
             ];
         }
 
-        $order->update_meta_data( '_tbi_order_id', $response['orderId'] );
-        $order->save_meta_data();
+        error_log( json_encode( $response, JSON_PRETTY_PRINT ) );        
+
+        if( ! empty( $response['orderId'] ) ) {
+            $order->update_meta_data( '_tbi_order_id', $response['orderId'] );
+            $order->save_meta_data();
+        }
+
 
         return [
             'result'   => 'success',
-            'redirect' => $response['formUrl']
+            'redirect' => isset( $response['formUrl'] ) ? $response['formUrl'] : ''
         ];
     }
 }
