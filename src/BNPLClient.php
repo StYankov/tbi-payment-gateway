@@ -85,7 +85,8 @@ class BNPLClient {
             'items'              => $order_items,
             'failRedirectURL'    => wc_get_checkout_url(),
             'successRedirectURL' => $order->get_checkout_order_received_url(),
-            'statusURL'          => rest_url( 'tbi/v1/bnpl/callback' )
+            'statusURL'          => rest_url( 'tbi/v1/bnpl/callback' ),
+            'currency'           => $order->get_currency()
         ];
 
         if( $installment_id !== null ) {

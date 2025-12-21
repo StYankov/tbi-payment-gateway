@@ -17,7 +17,7 @@ class TBIClient {
         $data = [
             'userName'           => $this->api_user,
             'password'           => $this->api_password,
-            'currency'           => '975',
+            'currency'           => $order->get_currency() === 'BGN' ? '975' : '978',
             'language'           => 'en',
             'amount'             => absint( $order->get_total() * 100 ),
             'orderNumber'        => $order->get_id(),
