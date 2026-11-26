@@ -37,15 +37,10 @@ class BNPLCallback {
             $order->payment_complete();
         }
 
-        if( file_exists( './callback.json' ) ) {
-            $contents = file_get_contents( './callback.json' );
-        } else {
-            $contents = '';
-        }
-
-        $contents .= "\n" . json_encode( $request->get_params(), JSON_PRETTY_PRINT );
-
-        file_put_contents( './callback.json', $contents );
+        wc_get_logger()->info(
+            wp_json_encode( $request->get_params() ),
+            [ 'source' => 'tbi-bnpl-callback' ]
+        );
 
         return new WP_REST_Response( null, 204 );
     }
