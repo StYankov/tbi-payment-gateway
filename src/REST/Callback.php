@@ -2,7 +2,9 @@
 
 namespace Skills\TbiPaymentGateway\REST;
 
+use Skills\TbiPaymentGateway\TBIOrderNumber;
 use Skills\TbiPaymentGateway\TBISettings;
+use WC_Order;
 use WP_REST_Request;
 use WP_REST_Response;
 
@@ -44,11 +46,22 @@ class Callback {
             return new WP_REST_Response( [ 'error' => 'Invalid status' ], 400 );
         }
 
-        $order = $this->get_order( $request->get_param( 'orderNumber' ) );
+        $order    = $this->get_order( $request->get_param( 'orderNumber' ) );
+        $md_order = $request->get_param( 'mdOrder' );
+
+        if( ! $order ) {
+            return new WP_REST_Response( [ 'error' => 'Order not found' ], 404 );
+        }
+
+        if( $order->is_paid() && $order->get_transaction_id() !== $md_order ) {
+            $this->report_second_payment( $order, $md_order );
+
+            return new WP_REST_Response( [ 'success' => true ] );
+        }
 
         WC()->mailer();
 
-        $order->payment_complete( $request->get_param( 'mdOrder' ) );
+        $order->payment_complete( $md_order );
 
         return new WP_REST_Response( [ 'success' => true ] );
     }
@@ -68,6 +81,15 @@ class Callback {
     }
 
     private function get_order( string $order_number ) {
-        return wc_get_order( $order_number );
+        return wc_get_order( TBIOrderNumber::order_id( $order_number ) );
+    }
+
+    private function report_second_payment( WC_Order $order, string $md_order ): void {
+        $order->add_order_note( sprintf( 'Получено е плащане през TBI (%s), но поръчката вече е платена. Проверете за двойно плащане.', $md_order ) );
+
+        wc_get_logger()->warning(
+            sprintf( 'Order %1$d is already paid, but TBI reported another payment: %2$s', $order->get_id(), $md_order ),
+            [ 'source' => 'tbi-payments' ]
+        );
     }
 }

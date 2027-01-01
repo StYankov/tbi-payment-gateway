@@ -2,8 +2,11 @@
 
 namespace Skills\TbiPaymentGateway\Gateways;
 
+use Exception;
 use Skills\TbiPaymentGateway\TBIClient;
+use Skills\TbiPaymentGateway\TBIOrderNumber;
 use Throwable;
+use WC_Order;
 use WC_Payment_Gateway;
 
 class TBIPaymentGateway extends WC_Payment_Gateway {
@@ -91,35 +94,104 @@ class TBIPaymentGateway extends WC_Payment_Gateway {
         $client = new TBIClient( $this->get_option( 'api_user' ), $this->get_option( 'api_password' ) );
 
         try {
-            $response = $client->create_order( $order );
+            return $this->resume_last_attempt( $order, $client ) ?? $this->start_attempt( $order, $client );
         } catch( Throwable $e ) {
             return $this->payment_failed( $order_id, $e->getMessage() );
         }
+    }
 
-        if( empty( $response ) ) {
-            return $this->payment_failed( $order_id, 'no usable response from TBI' );
+    /**
+     * Asks TBI what happened to the previous attempt, so the customer can't be charged twice.
+     *
+     * @return array|null Null when a new attempt is needed.
+     */
+    private function resume_last_attempt( WC_Order $order, TBIClient $client ): ?array {
+        $attempt = $this->get_last_attempt( $order );
+
+        if( $attempt === 0 ) {
+            return null;
         }
 
-        error_log( json_encode( $response, JSON_PRETTY_PRINT ) );        
+        $status = $client->get_order_status( TBIOrderNumber::for_attempt( $order->get_id(), $attempt ) );
+
+        if( is_wp_error( $status ) ) {
+            throw new Exception( 'could not check the previous attempt: ' . $status->get_error_message() );
+        }
+
+        $error = (string) ( $status['errorCode'] ?? '' );
+
+        if( $error !== '0' && $error !== TBIClient::ERROR_NOT_FOUND ) {
+            throw new Exception( sprintf( 'could not check the previous attempt, error %1$s: %2$s', $error, $status['errorMessage'] ?? '-' ) );
+        }
+
+        $state = isset( $status['orderStatus'] ) ? (int) $status['orderStatus'] : null;
+
+        if( $state === TBIClient::STATUS_PAID ) {
+            $order->payment_complete( $client->get_md_order( $status ) );
+
+            return [
+                'result'   => 'success',
+                'redirect' => $order->get_checkout_order_received_url()
+            ];
+        }
+
+        $form_url = $order->get_meta( '_tbi_form_url' );
+        $is_open  = in_array( $state, TBIClient::STATUSES_OPEN, true );
+
+        // The last payment page still works: send the customer back to it instead of opening a second one.
+        if( $is_open && $form_url && (int) ( $status['amount'] ?? 0 ) === $client->get_amount( $order ) ) {
+            return [
+                'result'   => 'success',
+                'redirect' => $form_url
+            ];
+        }
+
+        return null;
+    }
+
+    private function start_attempt( WC_Order $order, TBIClient $client ): array {
+        $attempt = $this->get_last_attempt( $order ) + 1;
+
+        // Saved before the request: if TBI's reply gets lost, this number is still used up.
+        $order->update_meta_data( '_tbi_attempt', $attempt );
+        $order->delete_meta_data( '_tbi_form_url' );
+        $order->save_meta_data();
+
+        $response = $client->create_order( $order, TBIOrderNumber::for_attempt( $order->get_id(), $attempt ) );
+
+        if( empty( $response ) ) {
+            throw new Exception( 'no usable response from TBI' );
+        }
+
+        error_log( json_encode( $response, JSON_PRETTY_PRINT ) );
 
         // Without a payment page there is nowhere to send the customer, so this is not a success.
         if( empty( $response['formUrl'] ) ) {
-            return $this->payment_failed( $order_id, sprintf(
+            throw new Exception( sprintf(
                 'no payment page, error %1$s: %2$s',
                 $response['errorCode'] ?? '-',
                 $response['errorMessage'] ?? '-'
             ) );
         }
 
+        $order->update_meta_data( '_tbi_form_url', $response['formUrl'] );
+
         if( ! empty( $response['orderId'] ) ) {
             $order->update_meta_data( '_tbi_order_id', $response['orderId'] );
-            $order->save_meta_data();
         }
 
+        $order->save_meta_data();
 
         return [
             'result'   => 'success',
             'redirect' => $response['formUrl']
         ];
+    }
+
+    private function get_last_attempt( WC_Order $order ): int {
+        $attempt = absint( $order->get_meta( '_tbi_attempt' ) );
+
+        // Orders from before attempts were counted have a TBI order ID only.
+        return $attempt === 0 && $order->get_meta( '_tbi_order_id' ) ? 1 : $attempt;
     }
 }
