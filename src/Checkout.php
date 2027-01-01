@@ -54,7 +54,7 @@ class Checkout {
 
         $cart_total = floatval( WC()->cart->get_total( 'edit' ) );
 
-        if( $cart_total < 100 ) {
+        if( $cart_total < 100 || empty( BNPLClient::get_client( 'loan' )->get_installments( absint( $cart_total ) ) ) ) {
             unset( $gateways['tbi-loan'] );
         }
 
@@ -78,7 +78,7 @@ class Checkout {
 
         $cart_total = floatval( WC()->cart->get_total( 'edit' ) );
 
-        if( $cart_total < 100 ) {
+        if( $cart_total < 100 || empty( BNPLClient::get_client( 'loan-fixed' )->get_installments() ) ) {
             unset( $gateways['tbi-loan-fixed'] );
         }
 

@@ -3,9 +3,13 @@
 namespace Skills\TbiPaymentGateway;
 
 use Exception;
+use Throwable;
 use WC_Order;
 
 class BNPLClient {
+    private const PLANS_CACHE   = 'tbi_bnpl_installments';
+    private const FAILURE_CACHE = 'tbi_bnpl_installments_failed';
+
     public string $resellerCode;
     public string $resellerKey;
     public string $encryptionKey;
@@ -16,40 +20,80 @@ class BNPLClient {
         $this->encryptionKey = isset( $settings['encryption_key'] ) ? $settings['encryption_key'] : '';
     }
 
-    public function get_installments( ?float $amount = null ) {
+    /**
+     * The instalment plans, or an empty list when TBI is down or sends something unusable.
+     * Product pages and checkout call this, so a problem at TBI must never throw here.
+     */
+    public function get_installments( ?float $amount = null ): array {
         if( empty( $this->resellerCode ) || empty( $this->resellerKey ) ) {
             return [];
         }
 
-        $data = get_transient( 'tbi_bnpl_installments' );
+        try {
+            $plans = get_transient( self::PLANS_CACHE );
 
-        if( empty( $data ) ) {
-            $response = wp_remote_get( $this->get_api_url() . sprintf( '/api/GetCalculations?reseller_code=%1$s&reseller_key=%2$s', $this->resellerCode, $this->resellerKey ) );
+            if( ! is_array( $plans ) || empty( $plans ) ) {
+                // TBI failed recently: don't make every visitor wait for another attempt.
+                if( get_transient( self::FAILURE_CACHE ) ) {
+                    return [];
+                }
 
-            if( is_wp_error( $response ) ) {
-                return [];
+                $plans = $this->fetch_installments();
+
+                set_transient( self::PLANS_CACHE, $plans, 4 * HOUR_IN_SECONDS );
             }
 
-            if( wp_remote_retrieve_response_code( $response ) !== 200 ) {
-                return [];
+            if( ! $amount ) {
+                return $plans;
             }
 
-            $data = json_decode( wp_remote_retrieve_body( $response ), true );
+            return array_values( array_filter( $plans, fn( $item ) => $amount >= $item['amount_min'] ) );
+        } catch( Throwable $e ) {
+            set_transient( self::FAILURE_CACHE, 1, 5 * MINUTE_IN_SECONDS );
 
-            if( empty( $data['error'] ) ) {
-                set_transient( 'tbi_bnpl_installments', $data, 60 * 60 * 4 );
-            } else {
-                $data = [];
-            }
+            wc_get_logger()->warning(
+                'Instalment plans unavailable: ' . $e->getMessage(),
+                [ 'source' => 'tbi-installments' ]
+            );
+
+            return [];
+        }
+    }
+
+    /**
+     * @throws Exception When TBI can't be reached or doesn't return a list of plans.
+     */
+    private function fetch_installments(): array {
+        $response = wp_remote_get( $this->get_api_url() . sprintf( '/api/GetCalculations?reseller_code=%1$s&reseller_key=%2$s', $this->resellerCode, $this->resellerKey ) );
+
+        if( is_wp_error( $response ) ) {
+            throw new Exception( $response->get_error_message() );
         }
 
-        if( ! $amount ) {
-            return $data;
+        $status = wp_remote_retrieve_response_code( $response );
+
+        if( $status !== 200 ) {
+            throw new Exception( sprintf( 'HTTP status %s', $status ) );
         }
 
-        return array_values( array_filter( $data, function( $item ) use ( $amount ) {
-            return $amount >= $item['amount_min']; 
-        } ) );
+        // A suspended or broken TBI host can answer 200 with an HTML page.
+        $data = json_decode( wp_remote_retrieve_body( $response ), true );
+
+        if( ! is_array( $data ) ) {
+            throw new Exception( 'the response is not valid JSON' );
+        }
+
+        if( ! empty( $data['error'] ) ) {
+            throw new Exception( 'TBI returned an error' );
+        }
+
+        $plans = array_values( array_filter( $data, fn( $item ) => is_array( $item ) && isset( $item['id'], $item['amount_min'] ) ) );
+
+        if( empty( $plans ) ) {
+            throw new Exception( 'the response contains no plans' );
+        }
+
+        return $plans;
     }
 
     /**
