@@ -3,9 +3,12 @@
 namespace Skills\TbiPaymentGateway\Gateways;
 
 use Skills\TbiPaymentGateway\TBIClient;
+use Throwable;
 use WC_Payment_Gateway;
 
 class TBIPaymentGateway extends WC_Payment_Gateway {
+    use HandlesPaymentFailure;
+
     public function __construct() {
         $this->id                 = 'tbi';
         $this->method_title       = __( 'TBI Payment', 'tbi-payment-gateway' );
@@ -87,16 +90,26 @@ class TBIPaymentGateway extends WC_Payment_Gateway {
         $order  = wc_get_order( $order_id );
         $client = new TBIClient( $this->get_option( 'api_user' ), $this->get_option( 'api_password' ) );
 
-        $response = $client->create_order( $order );
+        try {
+            $response = $client->create_order( $order );
+        } catch( Throwable $e ) {
+            return $this->payment_failed( $order_id, $e->getMessage() );
+        }
 
         if( empty( $response ) ) {
-            return [
-                'result'   => 'fail',
-                'redirect' => ''
-            ];
+            return $this->payment_failed( $order_id, 'no usable response from TBI' );
         }
 
         error_log( json_encode( $response, JSON_PRETTY_PRINT ) );        
+
+        // Without a payment page there is nowhere to send the customer, so this is not a success.
+        if( empty( $response['formUrl'] ) ) {
+            return $this->payment_failed( $order_id, sprintf(
+                'no payment page, error %1$s: %2$s',
+                $response['errorCode'] ?? '-',
+                $response['errorMessage'] ?? '-'
+            ) );
+        }
 
         if( ! empty( $response['orderId'] ) ) {
             $order->update_meta_data( '_tbi_order_id', $response['orderId'] );
@@ -106,7 +119,7 @@ class TBIPaymentGateway extends WC_Payment_Gateway {
 
         return [
             'result'   => 'success',
-            'redirect' => isset( $response['formUrl'] ) ? $response['formUrl'] : ''
+            'redirect' => $response['formUrl']
         ];
     }
 }

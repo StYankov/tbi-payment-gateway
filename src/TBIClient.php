@@ -38,7 +38,9 @@ class TBIClient {
             return null;
         }
 
-        return json_decode( wp_remote_retrieve_body( $response ), true );
+        $data = json_decode( wp_remote_retrieve_body( $response ), true );
+
+        return is_array( $data ) ? $data : null;
     }
 
     public function get_order_status( $order_id ): array|WP_Error {
@@ -61,7 +63,9 @@ class TBIClient {
             return $response;
         }
 
-        return json_decode( wp_remote_retrieve_body( $response ), true );
+        $data = json_decode( wp_remote_retrieve_body( $response ), true );
+
+        return is_array( $data ) ? $data : new WP_Error( 'tbi_invalid_response', 'TBI did not return valid JSON' );
     }
 
     public function get_api_url() {

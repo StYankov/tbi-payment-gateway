@@ -2,12 +2,14 @@
 
 namespace Skills\TbiPaymentGateway\Gateways;
 
-use Exception;
 use Skills\TbiPaymentGateway\BNPLClient;
 use Skills\TbiPaymentGateway\Plugin;
+use Throwable;
 use WC_Payment_Gateway;
 
 class TBIBNPLPaymentGateway extends WC_Payment_Gateway {
+    use HandlesPaymentFailure;
+
     public function __construct() {
         $this->id                 = 'tbi-bnpl';
         $this->method_title       = __( 'TBI BNPL Payment', 'tbi-payment-gateway' );
@@ -95,11 +97,8 @@ class TBIBNPLPaymentGateway extends WC_Payment_Gateway {
                 'result'   => 'success',
                 'redirect' => $data['url']
             ];
-        } catch( Exception $e ) {
-            return [
-                'result'   => 'failure',
-                'redirect' => wc_get_checkout_url()
-            ];
+        } catch( Throwable $e ) {
+            return $this->payment_failed( $order_id, $e->getMessage() );
         }
     }
 

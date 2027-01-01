@@ -87,13 +87,30 @@ class BNPLClient {
             throw new Exception( 'TBI returned an error' );
         }
 
-        $plans = array_values( array_filter( $data, fn( $item ) => is_array( $item ) && isset( $item['id'], $item['amount_min'] ) ) );
+        $plans = array_values( array_filter( $data, [ self::class, 'is_valid_plan' ] ) );
 
         if( empty( $plans ) ) {
             throw new Exception( 'the response contains no plans' );
         }
 
         return $plans;
+    }
+
+    /**
+     * Product pages and checkout calculate with these fields, so a plan without them can't be shown.
+     */
+    private static function is_valid_plan( mixed $plan ): bool {
+        if( ! is_array( $plan ) ) {
+            return false;
+        }
+
+        foreach( [ 'id', 'amount_min', 'period', 'installment_factor', 'total_due_factor' ] as $field ) {
+            if( ! is_numeric( $plan[ $field ] ?? null ) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -166,7 +183,7 @@ class BNPLClient {
 
         $data = json_decode( wp_remote_retrieve_body( $response ), true );
 
-        if( ! is_array( $data ) || ! isset( $data['error'] ) || $data['error'] !== 0 ) {
+        if( ! is_array( $data ) || ! isset( $data['error'] ) || $data['error'] !== 0 || empty( $data['token'] ) || empty( $data['url'] ) ) {
             throw new Exception( __( 'Loan application request failed', 'tbi-payment-gateway' ), 400 );
         }
 

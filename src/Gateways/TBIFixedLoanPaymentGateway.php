@@ -2,12 +2,14 @@
 
 namespace Skills\TbiPaymentGateway\Gateways;
 
-use Exception;
 use Skills\TbiPaymentGateway\BNPLClient;
 use Skills\TbiPaymentGateway\Plugin;
+use Throwable;
 use WC_Payment_Gateway;
 
 class TBIFixedLoanPaymentGateway extends WC_Payment_Gateway {
+    use HandlesPaymentFailure;
+
     public function __construct() {
         $this->id                 = 'tbi-loan-fixed';
         $this->method_title       = __( 'TBI Loan Fixed', 'tbi-payment-gateway' );
@@ -102,11 +104,8 @@ class TBIFixedLoanPaymentGateway extends WC_Payment_Gateway {
                 'result'   => 'success',
                 'redirect' => $data['url']
             ];
-        } catch( Exception $e ) {
-            return [
-                'result'   => 'failure',
-                'redirect' => wc_get_checkout_url()
-            ];
+        } catch( Throwable $e ) {
+            return $this->payment_failed( $order_id, $e->getMessage() );
         }
     }
 
@@ -123,7 +122,10 @@ class TBIFixedLoanPaymentGateway extends WC_Payment_Gateway {
         ];
 
         if( empty( $installments ) ) {
-            return [];
+            // TBI is unavailable: keep the saved plan in the list, so saving the settings doesn't clear it.
+            $saved_id = $client->settings['installment_id'] ?? '';
+
+            return $saved_id === '' ? $options : $options + [ $saved_id => '#' . $saved_id ];
         }
 
         foreach( $installments as $item ) {
